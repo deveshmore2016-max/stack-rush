@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Stack Rush</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0f2a;font-family:system-ui,"Segoe UI",Roboto,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;padding:14px 18px;pointer-events:none}
+#score{font-size:60px;font-weight:800;line-height:1;text-shadow:0 2px 14px rgba(0,0,0,.45)}
+#side{text-align:right;font-size:15px;font-weight:600;line-height:1.5;opacity:.9}
+#msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(8,10,30,.6)}
+#msg.hide{display:none}
+h1{font-size:clamp(40px,10vw,76px);margin:0 0 8px;font-weight:900;background:linear-gradient(90deg,#ff5f9e,#ffd166,#4cc9f0);-webkit-background-clip:text;background-clip:text;color:transparent}
+p{margin:6px 0;max-width:420px;line-height:1.5;font-size:17px;opacity:.92}
+button{margin-top:20px;font-family:inherit;font-weight:800;font-size:20px;padding:14px 38px;border:0;border-radius:40px;color:#0b0f2a;background:linear-gradient(90deg,#ffd166,#ff5f9e);cursor:pointer;box-shadow:0 6px 24px rgba(255,95,158,.4)}
+#mute{position:fixed;bottom:14px;right:14px;z-index:5;margin:0;padding:0;width:44px;height:44px;font-size:20px;background:rgba(255,255,255,.16);box-shadow:none;color:#fff}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="score">0</div><div id="side"></div></div>
+<div id="msg">
+  <h1 id="title">Stack Rush</h1>
+  <p id="info">Easy to learn. Hard to put down.</p>
+  <p id="how">Tap, click or press Space to drop the sliding block. Line it up perfectly to keep your width and build combos. Miss completely and it's over.</p>
+  <button id="go">Play</button>
+</div>
+<button id="mute" aria-label="Toggle sound">&#128266;</button>
+<script>
+const cv=document.getElementById('c'),cx=cv.getContext('2d'),$=id=>document.getElementById(id);
+const W=400,H=28;
+let S,state='menu',best=0,muted=false,sc=1,VH=800,ac;
+try{best=+localStorage.getItem('stackrush-best')||0}catch(e){}
+
+function resize(){const d=Math.min(devicePixelRatio||1,2);cv.width=innerWidth*d;cv.height=innerHeight*d;sc=cv.width/W;VH=cv.height/sc}
+addEventListener('resize',resize);resize();
+
+function beep(f,d){
+  if(muted)return;
+  try{
+    ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+    const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+    o.type='triangle';o.frequency.value=f;
+    g.gain.setValueAtTime(.15,t);g.gain.exponentialRampToValueAtTime(.001,t+d);
+    o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+d);
+  }catch(e){}
+}
+
+function reset(){
+  S={stack:[{x:W/2-100,w:200,hue:200}],cur:null,debris:[],fx:[],score:0,streak:0,cam:0,camT:0,over:false,overAt:0};
+  spawn();updHud();
+}
+function spawn(){
+  const top=S.stack[S.stack.length-1],n=S.stack.length;
+  S.cur={w:top.w,x:n%2?0:W-top.w,dir:n%2?1:-1,hue:(200+n*11)%360,v:Math.min(130+n*7,430)};
+}
+function updHud(){
+  $('score').textContent=S.score;
+  $('side').innerHTML='Best '+best+(S.streak>1?'<br>&#128293; Perfect x'+S.streak:'');
+}
+
+function start(){$('msg').classList.add('hide');reset();state='play'}
+
+function end(){
+  S.over=true;state='over';S.overAt=performance.now();beep(140,.5);
+  let nb=false;
+  if(S.score>best){best=S.score;nb=true;try{localStorage.setItem('stackrush-best',best)}catch(e){}}
+  $('title').textContent='Game over';
+  $('info').innerHTML='Score <b>'+S.score+'</b> &middot; Best <b>'+best+'</b>'+(nb?'<br>&#127942; New best!':'');
+  $('how').textContent='Tip: perfect drops three times in a row make your block wider again.';
+  $('go').textContent='Play again';
+  $('msg').classList.remove('hide');
+  updHud();
+}
+
+function drop(){
+  if(state!=='play'){
+    if(state==='over'&&performance.now()-S.overAt<600)return;
+    start();return;
+  }
+  const top=S.stack[S.stack.length-1],c=S.cur,n=S.stack.length;
+  const ov=Math.min(top.x+top.w,c.x+c.w)-Math.max(top.x,c.x);
+  if(ov<=0){
+    S.debris.push({x:c.x,w:c.w,wy:n*H,vy:0,vx:0,hue:c.hue});
+    S.cur=null;end();return;
+  }
+  if(Math.abs(c.x-top.x)<5){
+    S.streak++;
+    const b={x:top.x,w:top.w,hue:c.hue};
+    if(S.streak>=3){const nw=Math.min(top.w+8,200);b.x=Math.max(0,Math.min(b.x-(nw-top.w)/2,W-nw));b.w=nw}
+    S.stack.push(b);S.score+=1+Math.min(S.streak,5);
+    S.fx.push({x:b.x,w:b.w,wy:n*H,t:0});
+    beep(500+Math.min(S.streak,12)*60,.12);
+  }else{
+    S.streak=0;
+    const b={x:Math.max(top.x,c.x),w:ov,hue:c.hue};
+    if(c.x<top.x)S.debris.push({x:c.x,w:top.x-c.x,wy:n*H,vy:0,vx:-40,hue:c.hue});
+    else S.debris.push({x:top.x+top.w,w:c.x+c.w-(top.x+top.w),wy:n*H,vy:0,vx:40,hue:c.hue});
+    S.stack.push(b);S.score+=1;beep(260,.08);
+  }
+  S.camT=Math.max(0,(S.stack.length-6)*H);
+  spawn();updHud();
+}
+
+function update(dt){
+  const c=S.cur;
+  if(c&&!S.over){
+    c.x+=c.dir*c.v*dt;
+    if(c.x<0){c.x=0;c.dir=1}
+    if(c.x+c.w>W){c.x=W-c.w;c.dir=-1}
+  }
+  S.cam+=(S.camT-S.cam)*Math.min(1,dt*5);
+  S.debris.forEach(d=>{d.vy-=1400*dt;d.wy+=d.vy*dt;d.x+=d.vx*dt});
+  S.debris=S.debris.filter(d=>d.wy>S.cam-90-H*3);
+  S.fx.forEach(f=>f.t+=dt);
+  S.fx=S.fx.filter(f=>f.t<.45);
+}
+
+function draw(){
+  const hue=S.stack[S.stack.length-1].hue;
+  const g=cx.createLinearGradient(0,0,0,cv.height);
+  g.addColorStop(0,'hsl('+hue+',60%,24%)');g.addColorStop(1,'hsl('+((hue+60)%360)+',70%,9%)');
+  cx.fillStyle=g;cx.fillRect(0,0,cv.width,cv.height);
+  cx.save();cx.scale(sc,sc);
+  const sy=wy=>VH-90-(wy+H)+S.cam;
+  const blk=(x,wy,w,hv)=>{
+    const y=sy(wy);
+    cx.fillStyle='hsl('+hv+',75%,58%)';cx.fillRect(x,y,w,H-2);
+    cx.fillStyle='hsl('+hv+',75%,72%)';cx.fillRect(x,y,w,5);
+  };
+  S.stack.forEach((b,i)=>blk(b.x,i*H,b.w,b.hue));
+  if(S.cur)blk(S.cur.x,S.stack.length*H,S.cur.w,S.cur.hue);
+  cx.globalAlpha=.8;S.debris.forEach(d=>blk(d.x,d.wy,d.w,d.hue));cx.globalAlpha=1;
+  S.fx.forEach(f=>{
+    const p=f.t/.45;
+    cx.strokeStyle='rgba(255,255,255,'+(1-p)+')';cx.lineWidth=3;
+    cx.strokeRect(f.x-p*14,sy(f.wy)-p*14,f.w+p*28,H-2+p*28);
+  });
+  cx.restore();
+}
+
+let last=performance.now();
+function loop(t){
+  const dt=Math.min(.05,(t-last)/1000);last=t;
+  update(dt);draw();requestAnimationFrame(loop);
+}
+
+addEventListener('pointerdown',e=>{
+  if(e.target.closest('#mute'))return;
+  e.preventDefault();drop();
+});
+addEventListener('keydown',e=>{
+  if(e.repeat)return;
+  if(e.code==='Space'||e.code==='Enter'||e.code==='ArrowDown'){e.preventDefault();drop()}
+});
+$('mute').addEventListener('click',()=>{muted=!muted;$('mute').innerHTML=muted?'&#128263;':'&#128266;'});
+
+reset();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
